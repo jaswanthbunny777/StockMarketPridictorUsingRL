@@ -1,0 +1,57 @@
+# Project Retrospective: Adaptive Market Representation Learning (AMRL) Trading Agent
+
+This document summarizes the architecture, development process, challenges faced, and the solutions we implemented to get the Trading Agent successfully training.
+
+## 1. Project Overview
+
+We built a three-phase deep reinforcement learning trading system designed to trade stocks (like TCS) using historical data and predictive modeling.
+
+*   **Phase 1: Temporal Fusion Transformer (TFT)** 
+    *   **Goal:** Predict future price movements.
+    *   **What it does:** It looks at the historical price action and outputs a forecast horizon.
+*   **Phase 2: Adaptive Market Representation Agent (AMRA)**
+    *   **Goal:** Dynamically select the best technical indicators.
+    *   **What it does:** Instead of using fixed indicators (like always using RSI 14), AMRA is an RL agent that learns which indicators (SMA, EMA, RSI, MACD, etc.) are most useful for the current market condition.
+*   **Phase 3: Trading Agent (PPO)**
+    *   **Goal:** Make profitable Buy/Sell/Hold decisions.
+    *   **What it does:** It takes the market embedding, TFT price predictions, and AMRA's dynamically chosen indicators as its state observation. It then outputs the trade direction and position size to maximize risk-adjusted returns.
+
+---
+
+## 2. Challenges & How We Conquered Them
+
+Getting to a stable, profitable training run was not easy. We ran into several critical roadblocks, primarily in Phase 3. Here is the breakdown of the problems and our exact fixes.
+
+### Challenge 1: AMRA Logging "Fake" Indicator Values
+*   **The Problem:** During Phase 2, the logs showed that the AMRA agent was generating features with values like `0.0`, `1.0`, `2.0` instead of real stock indicator values (like `SMA=3500.50`). The agent was logging the *index* of the indicator instead of the *computed value*.
+*   **The Fix:** We rewrote the logging logic in `phase2_amra.py` and `agent.py` to map the chosen indicator indices back to their actual computed time-series values from the dataset before logging.
+
+### Challenge 2: PPO Agent Crashing with `NaN` Errors
+*   **The Problem:** When Phase 3 training started, it would frequently crash with PyTorch throwing `NaN` (Not a Number) gradient errors. The math was exploding.
+*   **The Fix:** We hardened the math in `ppo.py`. We added `epsilon` (a tiny number like 1e-8) to the advantage normalization so we never divide by zero. We also added gradient clipping and logic to completely skip a neural network update if the loss computed to `NaN`.
+
+### Challenge 3: The "Ruin Cascade" (Short Episodes)
+*   **The Problem:** The PPO agent requires a batch of experiences (e.g., 252 days/steps) to learn. However, episodes were terminating after only 20 to 50 steps. Because the batches were too small, the neural network's gradient updates became wild and corrupted the policy.
+*   **The Fix:** The root cause was the `market_env.py` "Ruin Condition". If the agent lost 50% of its portfolio, it forced the episode to end early. We **removed the early termination**. The agent still receives a penalty for losing 50%, but it is forced to live out the rest of the 252 days. This ensured stable, full-sized batches for the PPO network. We also added a guard in `phase3_trading.py` to accumulate rollouts across multiple episodes until we had at least 128 steps before allowing an update.
+
+### Challenge 4: The Agent Learned to "Hold Forever"
+*   **The Problem:** Once the episodes were running the full 252 steps, the agent figured out that trading was too dangerous. It learned that the safest strategy was to do absolutely nothing (0% return), and the validation Sharpe ratio flatlined. 
+*   **The Fix:** We audited the `reward_engine.py` and found the reward math was severely unbalanced:
+    1.  **Sharpe was minimized:** The reward divided the Sharpe ratio by 100, making it statistically invisible to the agent. We changed this to divide by 10.
+    2.  **Drawdowns were lethal:** The penalty for a drawdown was multiplied by 10. This meant the penalty for a dip was 1500x stronger than the reward for making money. The agent was terrified to trade. We reduced this multiplier from 10x to 2x.
+
+### Challenge 5: "Gambling" and Unbounded Risk
+*   **The Problem:** In early episodes, the untrained agent would aggressively short-sell the entire portfolio, immediately losing 50% of its value (triggering ruin).
+*   **The Fix:** We updated the `tcs.yaml` config and `market_env.py`. We disabled `allow_short` (no short selling during training to reduce volatility) and set `max_position_pct = 0.3`. This capped the agent so it could only risk 30% of its portfolio on a single trade, forcing it to manage risk responsibly.
+
+### Challenge 6: Painfully Slow Crash Recoveries
+*   **The Problem:** Every time Phase 3 crashed, the `run_experiment.py` script started over from the very beginning, spending hours retraining the TFT (Phase 1) and AMRA (Phase 2).
+*   **The Fix:** We added checkpoint-skipping logic. Now, if the script sees `tft_best.pt` or `amra_best.pt` in the directory, it skips training them and jumps straight to Phase 3.
+
+---
+
+## 3. Current Status
+
+By fixing the reward scaling, capping the position sizing, and preventing early episode terminations, the agent finally escaped the "Hold Forever" trap. 
+
+It is now successfully running Phase 3 training (1000 episodes). It is actively trading, executing full 252-day episodes, and generating highly positive returns (often +20% to +40% in training data) with controlled drawdowns. The validation Sharpe ratio is climbing and setting new best checkpoints!

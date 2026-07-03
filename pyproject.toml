@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "amrl"
+version = "0.1.0"
+description = "Adaptive Market Representation Learning Framework for Stock Market Prediction"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "Research Only"}
+
+dependencies = [
+    # Core ML
+    "torch>=2.1.0",
+    "numpy>=1.24.0,<2.0.0",
+    "pandas>=2.0.0",
+    "scipy>=1.11.0",
+
+    # Data
+    "yfinance>=0.2.30",
+
+    # Visualization
+    "matplotlib>=3.7.0",
+    "seaborn>=0.13.0",
+    "plotly>=5.18.0",
+
+    # Experiment tracking
+    "tensorboard>=2.15.0",
+
+    # Configuration
+    "pyyaml>=6.0",
+
+    # Progress bars
+    "tqdm>=4.65.0",
+
+    # Reinforcement Learning environment
+    "gymnasium>=0.29.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.5.0",
+    "ipykernel>=6.25.0",
+    "jupyter>=1.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"
+
+[tool.black]
+line-length = 88
+target-version = ["py310"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "D", "UP"]
+ignore = ["D100", "D104"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+
+[tool.pyright]
+include = ['.']
+extraPaths = ['.']

@@ -1,0 +1,196 @@
+# AMRL Framework — TCS (Tata Consultancy Services) Configuration
+#
+# Ticker:    TCS.NS   (NSE listing, Yahoo Finance symbol)
+# Exchange:  National Stock Exchange of India
+# Currency:  INR (Indian Rupees)
+# Sector:    Information Technology
+#
+# Why TCS?
+#   TCS is India's largest IT company by market cap and one of the most
+#   liquid NSE-listed stocks. It has 15+ years of clean daily OHLCV data
+#   available via Yahoo Finance, making it ideal for our framework.
+#
+# Data Notes:
+#   - Yahoo Finance symbol: TCS.NS
+#   - Prices are in INR; initial_capital is set to 1,000,000 INR (~$12,000 USD)
+#   - Indian market: closed on Indian public holidays (handled by ffill)
+#   - Trading hours: 9:15 AM to 3:30 PM IST
+#   - Transaction cost: 0.05% brokerage + 0.1% STT + misc ≈ 0.15% per trade
+#     (slightly higher than US due to Securities Transaction Tax)
+
+# ──────────────────────────────────────────────
+# Global Settings
+# ──────────────────────────────────────────────
+global:
+  seed: 42
+  device: "auto"
+  deterministic: false
+  log_level: "INFO"
+  experiment_name: "amrl_tcs"
+
+# ──────────────────────────────────────────────
+# Data Pipeline — TCS specific
+# ──────────────────────────────────────────────
+data:
+  tickers: ["TCS.NS"]           # Yahoo Finance symbol for TCS (NSE)
+  start_date: "2010-01-01"      # TCS listed on NSE since 2004; 2010 gives clean data
+  end_date: "2024-12-31"
+  frequency: "1d"
+
+  # Preprocessing
+  normalization: "zscore"
+  fill_method: "ffill"          # Forward-fill Indian holidays (no trading those days)
+  min_history: 200
+
+  # Temporal splits (chronological — MANDATORY for financial data)
+  # Train: 2010-2020 (10 yrs) | Val: 2020-2022 (2 yrs) | Test: 2023-2024 (2 yrs)
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+
+  # Sequence parameters
+  lookback_window: 60           # 60 trading days = ~3 months lookback
+  forecast_horizon: 5           # Predict next 5 days
+
+# ──────────────────────────────────────────────
+# Technical Indicators — Default (Fixed) Values
+# ──────────────────────────────────────────────
+indicators:
+  defaults:
+    sma_window: 50
+    ema_window: 200
+    rsi_period: 14
+    macd_fast: 12
+    macd_slow: 26
+    macd_signal: 9
+    atr_window: 14
+    bb_window: 20
+    bb_std: 2.0
+
+  ranges:
+    sma_window: [5, 200]
+    ema_window: [5, 200]
+    rsi_period: [5, 50]
+    macd_fast: [5, 30]
+    macd_slow: [15, 60]
+    macd_signal: [3, 20]
+    atr_window: [5, 50]
+    bb_window: [5, 50]
+
+# ──────────────────────────────────────────────
+# Level 0 : Market Encoder
+# ──────────────────────────────────────────────
+market_encoder:
+  d_model: 64
+  price_dim: 5
+  volume_dim: 1
+  macro_dim: 4
+  sentiment_dim: 0
+  dropout: 0.1
+  activation: "gelu"
+
+# ──────────────────────────────────────────────
+# Level 1 : AMRA
+# ──────────────────────────────────────────────
+amra:
+  hidden_dims: [256, 256, 128]
+  activation: "gelu"
+  action_dim: 11
+
+  ppo:
+    learning_rate: 3.0e-4
+    gamma: 0.99
+    gae_lambda: 0.95
+    clip_epsilon: 0.2
+    entropy_coeff: 0.01
+    value_coeff: 0.5
+    max_grad_norm: 0.5
+    num_epochs: 10
+    batch_size: 64
+    rollout_length: 256
+
+  reward:
+    prediction_weight: 1.0
+    smoothness_weight: 0.1
+    stability_weight: 0.05
+    stability_lookback: 10
+
+  total_episodes: 500
+  eval_frequency: 10
+
+# ──────────────────────────────────────────────
+# Level 2 : Prediction Engine (TFT)
+# ──────────────────────────────────────────────
+prediction:
+  model: "tft"
+
+  tft:
+    d_model: 64
+    n_heads: 4
+    num_encoder_layers: 1
+    num_decoder_layers: 1
+    dropout: 0.1
+    quantiles: [0.1, 0.5, 0.9]
+
+  lstm:
+    hidden_size: 128
+    num_layers: 2
+    dropout: 0.2
+
+  training:
+    learning_rate: 1.0e-3
+    weight_decay: 1.0e-5
+    batch_size: 64
+    max_epochs: 200
+    patience: 20
+    lr_scheduler: "cosine"
+    warmup_epochs: 5
+
+# ──────────────────────────────────────────────
+# Level 3 : Trading Agent
+# ──────────────────────────────────────────────
+trading:
+  action_dim: 3
+  hidden_dims: [256, 256, 128]
+  activation: "gelu"
+
+  ppo:
+    learning_rate: 1.0e-4   # Reduced from 3e-4 — prevents policy explosion
+    gamma: 0.99
+    gae_lambda: 0.95
+    clip_epsilon: 0.2
+    entropy_coeff: 0.05     # Increased from 0.01 — more exploration early on
+    value_coeff: 0.5
+    max_grad_norm: 0.5
+    num_epochs: 4           # Reduced from 10 — less overfitting per update
+    batch_size: 64
+    rollout_length: 128     # Reduced from 512 — more frequent updates
+
+  reward:
+    pnl_weight: 1.0
+    sharpe_weight: 0.5
+    drawdown_weight: 0.3
+    cost_weight: 0.2
+    drawdown_threshold: 0.1
+
+  total_episodes: 1000
+  eval_frequency: 20
+
+# ──────────────────────────────────────────────
+# Portfolio — INR amounts
+# ──────────────────────────────────────────────
+portfolio:
+  initial_capital: 1000000.0   # 10 lakh INR (~$12,000 USD)
+  transaction_cost: 0.0015     # 0.15% = brokerage(0.05%) + STT(0.1%)
+  slippage: 0.0005             # 0.05% slippage (NSE is liquid)
+  max_position_pct: 0.3        # Max 30% of portfolio per trade (prevents gambling)
+  allow_short: false           # No short selling during training (reduces volatility)
+
+# ──────────────────────────────────────────────
+# Evaluation
+# ──────────────────────────────────────────────
+evaluation:
+  num_seeds: 5
+  seeds: [42, 123, 456, 789, 1024]
+  bootstrap_samples: 1000
+  significance_level: 0.05
